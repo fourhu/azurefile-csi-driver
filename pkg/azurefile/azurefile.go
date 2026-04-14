@@ -38,7 +38,6 @@ import (
 	armstorage "github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/storage/armstorage/v2"
 	"github.com/Azure/azure-sdk-for-go/sdk/storage/azfile/file"
 	"github.com/Azure/azure-sdk-for-go/sdk/storage/azfile/service"
-
 	"github.com/container-storage-interface/spec/lib/go/csi"
 	"github.com/google/uuid"
 	grpcprom "github.com/grpc-ecosystem/go-grpc-middleware/providers/prometheus"
@@ -54,13 +53,13 @@ import (
 	"k8s.io/klog/v2"
 	mount "k8s.io/mount-utils"
 	"k8s.io/utils/ptr"
+	"sigs.k8s.io/cloud-provider-azure/pkg/azclient/fileshareclient"
+	azcache "sigs.k8s.io/cloud-provider-azure/pkg/cache"
+	"sigs.k8s.io/cloud-provider-azure/pkg/provider/storage"
 
 	csicommon "sigs.k8s.io/azurefile-csi-driver/pkg/csi-common"
 	"sigs.k8s.io/azurefile-csi-driver/pkg/mounter"
 	fileutil "sigs.k8s.io/azurefile-csi-driver/pkg/util"
-	"sigs.k8s.io/cloud-provider-azure/pkg/azclient/fileshareclient"
-	azcache "sigs.k8s.io/cloud-provider-azure/pkg/cache"
-	"sigs.k8s.io/cloud-provider-azure/pkg/provider/storage"
 )
 
 const (
@@ -1478,9 +1477,19 @@ func (d *Driver) createFolderIfNotExists(ctx context.Context, accountName, accou
 		return fmt.Errorf("fileShareName is empty")
 	}
 
-	fileClient, err := newAzureFileClient(accountName, accountKey, storageEndpointSuffix)
-	if err != nil {
-		return fmt.Errorf("create Azure File client(%s) failed: %w", accountName, err)
+	var fileClient azureFileClient
+	var err error
+	if accountKey == "" && d.cloud != nil && d.cloud.AuthProvider != nil {
+		// No account key available (e.g. managed identity) - use OAuth authentication
+		fileClient, err = newAzureFileClientWithOAuth(d.cloud.AuthProvider.GetAzIdentity(), accountName, storageEndpointSuffix)
+		if err != nil {
+			return fmt.Errorf("create Azure File client(%s) with OAuth failed: %w", accountName, err)
+		}
+	} else {
+		fileClient, err = newAzureFileClient(accountName, accountKey, storageEndpointSuffix)
+		if err != nil {
+			return fmt.Errorf("create Azure File client(%s) failed: %w", accountName, err)
+		}
 	}
 	dc, ok := fileClient.(*azureFileDataplaneClient)
 	if !ok {
